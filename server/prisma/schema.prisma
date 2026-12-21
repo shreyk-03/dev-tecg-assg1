@@ -1,0 +1,139 @@
+// Prisma schema for the Task & Team Collaboration Management System.
+// The connection URL is configured in server/prisma.config.js (Prisma 7 style)
+// and comes from DATABASE_URL in server/.env. No credentials live in this file.
+//
+// Database: PostgreSQL. Table and column names use snake_case in SQL through
+// @@map / @map. Model fields stay camelCase for clean JavaScript usage.
+
+generator client {
+  // prisma-client-js writes a ready-to-use JavaScript client to
+  // node_modules/@prisma/client. This suits the plain-JavaScript server.
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+/// Access level of a user. Used by role-based dashboards and permissions.
+enum Role {
+  ADMIN
+  MANAGER
+  TEAM_MEMBER
+}
+
+/// Lifecycle stage of a project.
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  COMPLETED
+  ON_HOLD
+}
+
+/// Progress stage of a task.
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+}
+
+/// Urgency level of a task.
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+/// A person who signs in to the system.
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @db.VarChar(120)
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         Role     @default(TEAM_MEMBER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  managedProjects    Project[]       @relation("ProjectManager")
+  assignedTasks      Task[]          @relation("TaskAssignee")
+  createdTasks       Task[]          @relation("TaskCreator")
+  projectMemberships ProjectMember[] @relation("UserProjectMemberships")
+
+  // email already has an index from its @unique constraint.
+  @@index([role])
+  @@map("users")
+}
+
+/// A unit of work that groups tasks and has one manager.
+model Project {
+  id          String        @id @default(uuid()) @db.Uuid
+  name        String        @db.VarChar(150)
+  description String?       @db.Text
+  status      ProjectStatus @default(PLANNING)
+  startDate   DateTime?     @map("start_date")
+  endDate     DateTime?     @map("end_date")
+  managerId   String        @map("manager_id") @db.Uuid
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  manager User            @relation("ProjectManager", fields: [managerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  tasks   Task[]          @relation("ProjectTasks")
+  members ProjectMember[] @relation("ProjectMembers")
+
+  @@index([managerId])
+  @@index([status])
+  @@map("projects")
+}
+
+/// A single piece of work inside a project.
+model Task {
+  id          String       @id @default(uuid()) @db.Uuid
+  title       String       @db.VarChar(200)
+  description String?      @db.Text
+  status      TaskStatus   @default(TODO)
+  priority    TaskPriority @default(MEDIUM)
+  dueDate     DateTime?    @map("due_date")
+  projectId   String       @map("project_id") @db.Uuid
+  assigneeId  String?      @map("assignee_id") @db.Uuid
+  createdById String       @map("created_by_id") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  project   Project @relation("ProjectTasks", fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  assignee  User?   @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  createdBy User    @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([projectId])
+  @@index([assigneeId])
+  @@index([createdById])
+  @@index([status])
+  @@index([priority])
+  @@map("tasks")
+}
+
+/// Membership link between a user and a project.
+model ProjectMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  project Project @relation("ProjectMembers", fields: [projectId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user    User    @relation("UserProjectMemberships", fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  // One membership row per user and project.
+  @@unique([projectId, userId])
+  // projectId is covered by the unique constraint above.
+  @@index([userId])
+  @@map("project_members")
+}
